@@ -4,6 +4,7 @@ import logging as log
 import dotenv
 import os
 import snowflake.connector
+import time
 from snowflake.connector.pandas_tools import write_pandas
 
 dotenv.load_dotenv()
@@ -17,14 +18,37 @@ log.basicConfig(
     ]
 )
 
-def extract_from_api(url: str) -> pd.DataFrame:
+def extract_from_api(url: str, max_retries: int = 3) -> pd.DataFrame:
     # call the API, convert to dataframe
     try:
         log.info(f"Extracting data from API: {url}")
-        response = req.get(url)
+        i = 1
+        while i < max_retries + 1:
+            
+            try:# Retry up to max_retries times
+                response = req.get(url)
+            except req.exceptions.RequestException as e:
+                log.warning(f"Connection error on attempt {i} of {max_retries}: {e}")
+                if i == max_retries:
+                    log.critical("All retries exhausted. Pipeline shutting down.")
+                    raise
+                time.sleep(2 ** i)
+                i += 1
+                continue
+              
+            
+            if response.status_code == 200:
+                log.info(f"API request succeeded on try {i}.")
+                break
+            else:
+                log.warning(f"API request try {i} failed with status code {response.status_code}. Retrying in {2 ** i} seconds...")
+                time.sleep(2 ** i)  # Exponential backoff
+                i += 1
+                
         if response.status_code != 200:
             log.error(f"API request failed: {response.status_code}")
             raise Exception(f"API error: {response.json()}")
+        
         data = response.json()
         df = pd.DataFrame.from_records(data)
         return df
